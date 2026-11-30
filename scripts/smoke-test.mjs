@@ -1,7 +1,7 @@
 // Install the release assets into a throwaway vault and load the plugin outside Obsidian, so a bad
 // bundle or a missing runtime file fails here rather than after a release. Run `npm run build` first.
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -39,7 +39,17 @@ try {
 	};
 
 	const { FileSystemAdapter } = createRequire(import.meta.url)("obsidian");
-	const manifest = JSON.parse((await import("node:fs")).readFileSync(join(pluginDir, "manifest.json"), "utf8"));
+	const manifest = JSON.parse(readFileSync(join(pluginDir, "manifest.json"), "utf8"));
+	// Obsidian community plugin review rejects bundles that create <script> elements at runtime,
+	// and CLI-only renderers (miro, map-views) must stay out of the bundle.
+	const bundle = readFileSync(join(pluginDir, "main.js"), "utf8");
+	for (const [label, pattern] of [
+		["createElement('script')", /\bcreateElement\s*\(\s*["']script["']\s*\)/],
+		["MIRO_TOKEN", /\bMIRO_TOKEN\b/],
+		["embedded HTML page", /<!doctype/i],
+	]) {
+		assert.equal(pattern.test(bundle), false, `dist/main.js must not contain ${label}`);
+	}
 	const PluginClass = createRequire(join(pluginDir, "main.js"))(join(pluginDir, "main.js"));
 	const Plugin = PluginClass.default ?? PluginClass;
 

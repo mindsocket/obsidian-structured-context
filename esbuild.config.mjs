@@ -97,28 +97,39 @@ const licenceNotices = {
 	},
 };
 
-// The Miro sync is a command-line feature that this plugin does not expose. Bundling it would add a network client
-// and a read of MIRO_TOKEN to main.js, so structured-context's built-in Miro plugin is replaced by one that still
-// accepts its config (a config shared with the command line stays valid) but has no render formats.
-const withoutMiro = {
-	name: "without-miro",
+// Command-line render plugins that this Obsidian plugin does not expose are replaced by stubs that still accept
+// their config (so a config shared with the command line stays valid) without bundling their renderers:
+// - miro: would add a network client and a read of MIRO_TOKEN.
+// - map-views: would bundle sctx-map-views and its standalone HTML page template (which embeds its own react-dom
+//   with createElement("script") calls).
+const cliPluginStubs = {
+	"./miro": `
+		import { PLUGIN_PREFIX } from "structured-context/api";
+		export const miroPlugin = {
+			name: PLUGIN_PREFIX + "miro",
+			configSchema: {
+				type: "object",
+				properties: { boardId: { type: "string" }, frameId: { type: "string" } },
+				additionalProperties: false,
+			},
+		};`,
+	"./map-views": `
+		import { PLUGIN_PREFIX } from "structured-context/api";
+		export const mapViewsPlugin = {
+			name: PLUGIN_PREFIX + "map-views",
+			configSchema: { type: "object", additionalProperties: false },
+		};`,
+};
+const withoutCliPlugins = {
+	name: "without-cli-plugins",
 	setup(build) {
-		build.onResolve({ filter: /^\.\/miro$/ }, (args) =>
+		build.onResolve({ filter: /^\.\/(miro|map-views)$/ }, (args) =>
 			args.importer.includes(`${sep}structured-context${sep}dist${sep}plugins${sep}`)
-				? { path: "miro-stub", namespace: "sctx-miro-stub" }
+				? { path: args.path, namespace: "sctx-cli-plugin-stub" }
 				: undefined,
 		);
-		build.onLoad({ filter: /.*/, namespace: "sctx-miro-stub" }, () => ({
-			contents: `
-				import { PLUGIN_PREFIX } from "structured-context/api";
-				export const miroPlugin = {
-					name: PLUGIN_PREFIX + "miro",
-					configSchema: {
-						type: "object",
-						properties: { boardId: { type: "string" }, frameId: { type: "string" } },
-						additionalProperties: false,
-					},
-				};`,
+		build.onLoad({ filter: /.*/, namespace: "sctx-cli-plugin-stub" }, (args) => ({
+			contents: cliPluginStubs[args.path],
 			resolveDir: sctxRoot,
 			loader: "js",
 		}));
@@ -153,7 +164,7 @@ if you want to view the source, please visit the github repository of this plugi
 const prod = process.argv[2] === "production";
 
 const context = await esbuild.context({
-	plugins: [embeddedSchemas, withoutMiro, withoutScriptInjection, copyAssets, licenceNotices],
+	plugins: [embeddedSchemas, withoutCliPlugins, withoutScriptInjection, copyAssets, licenceNotices],
 	metafile: prod,
 	// licenceNotices covers every bundled package; esbuild's own block covers only those with legal comments
 	legalComments: "none",
