@@ -7,15 +7,9 @@ export type Severity = ValidationIssue["severity"];
 const SEVERITY_ORDER: Severity[] = ["error", "warning", "info"];
 const GLYPH: Record<Severity, string> = { error: "✖", warning: "⚠", info: "ⓘ" };
 
-const SCHEMA_ERROR_PREFIX = "schema:/" as const;
-
-/** The markdown plugin's fieldMap for a space: a file's frontmatter key → the schema's field name. */
-export type FieldMap = Record<string, string>;
-
-/** A validation result to show, with the fieldMap that maps its field names back to the note's own keys. */
+/** A validation result to show in the editor. */
 export interface ShownResult {
 	result: FileValidationResult;
-	fieldMap?: FieldMap;
 	/** Obsidian's Properties widget is drawn in place of the frontmatter lines, so there are none to highlight. */
 	propertiesWidget?: boolean;
 }
@@ -93,63 +87,27 @@ function bySeverity(a: PlannedIssue, b: PlannedIssue): number {
 
 const MAX_FRONTMATTER_LINES = 200;
 
-interface FrontmatterInfo {
-	endLine: number;
-	propertyLines: Map<string, number>;
-}
-
-function parseFrontmatter(doc: Text): FrontmatterInfo | null {
+/** 1-indexed closing `---` line of the frontmatter block, or null if there is no closed frontmatter. */
+function findFrontmatterEndLine(doc: Text): number | null {
 	if (doc.lines < 3) return null;
 	if (doc.line(1).text.trim() !== "---") return null;
 
-	const propertyLines = new Map<string, number>();
-	let endLine: number | null = null;
-
 	for (let i = 2; i <= Math.min(doc.lines, MAX_FRONTMATTER_LINES); i++) {
-		const text = doc.line(i).text;
-		if (text.trim() === "---") {
-			endLine = i;
-			break;
-		}
-		const match = text.match(/^([\w][\w-]*)\s*:/);
-		if (match?.[1]) {
-			propertyLines.set(match[1], i);
-		}
+		if (doc.line(i).text.trim() === "---") return i;
 	}
-
-	if (endLine === null) return null;
-	return { endLine, propertyLines };
+	return null;
 }
 
-/**
- * Extract the top-level YAML property name from a schema error key.
- * Schema keys have the form `schema:/property:constraint:value`.
- * Returns null for non-schema errors (rules, broken-link, hierarchy, duplicate).
- */
-function extractProperty(errorKey: string): string | null {
-	if (!errorKey.startsWith(SCHEMA_ERROR_PREFIX)) return null;
-	const path = errorKey.slice(SCHEMA_ERROR_PREFIX.length);
-	const end = path.search(/[/:]/);
-	const prop = end === -1 ? path : path.slice(0, end);
-	return prop || null;
-}
-
-export function planDecorations(
-	doc: Text,
-	result: FileValidationResult,
-	fieldMap: FieldMap = {},
-	propertiesWidget = false,
-): DecorationPlan {
-	const fm = parseFrontmatter(doc);
-	// Issues name the schema's fields; the note may use other keys for them
-	const fileKey = new Map(Object.entries(fieldMap).map(([file, canonical]) => [canonical, file]));
+export function planDecorations(doc: Text, result: FileValidationResult, propertiesWidget = false): DecorationPlan {
+	const fmEndLine = findFrontmatterEndLine(doc);
 	const byLine = new Map<number, PlannedIssue[]>();
 	const panel: PlannedIssue[] = [];
 
-	for (const { key, severity, message } of result.issues) {
+	for (const { severity, message, location } of result.issues) {
 		const issue = { severity, message };
-		const prop = extractProperty(key);
-		const lineNum = prop && !propertiesWidget ? fm?.propertyLines.get(fileKey.get(prop) ?? prop) : undefined;
+		const line = location?.line;
+		const inHiddenFrontmatter = propertiesWidget && fmEndLine !== null && line !== undefined && line <= fmEndLine;
+		const lineNum = line !== undefined && line >= 1 && line <= doc.lines && !inHiddenFrontmatter ? line : undefined;
 		if (lineNum === undefined) {
 			panel.push(issue);
 		} else {
@@ -162,12 +120,12 @@ export function planDecorations(
 			.sort(([a], [b]) => a - b)
 			.map(([line, issues]) => ({ line, issues: issues.sort(bySeverity) })),
 		panel: panel.sort(bySeverity),
-		panelAfterLine: fm?.endLine ?? 0,
+		panelAfterLine: fmEndLine ?? 0,
 	};
 }
 
-function buildDecorations(doc: Text, { result, fieldMap, propertiesWidget }: ShownResult): DecorationSet {
-	const plan = planDecorations(doc, result, fieldMap, propertiesWidget);
+function buildDecorations(doc: Text, { result, propertiesWidget }: ShownResult): DecorationSet {
+	const plan = planDecorations(doc, result, propertiesWidget);
 	const builder = new RangeSetBuilder<Decoration>();
 
 	// RangeSetBuilder requires ranges in non-decreasing `from` order, which the plan's line order gives
