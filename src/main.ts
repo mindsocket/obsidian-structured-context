@@ -4,7 +4,7 @@ import type { EditorView } from "@codemirror/view";
 import { type FileSystemAdapter, MarkdownView, Notice, Plugin, type TAbstractFile, type TFile } from "obsidian";
 import { listSchemas, setBundledSchemasDir } from "structured-context/api";
 import { type ResolvedConfig, resolveConfig, spaceOf } from "./config-source";
-import { type FieldMap, setValidationResult, validationField } from "./editor-extension";
+import { setValidationResult, validationField } from "./editor-extension";
 import { MAP_VIEW_TYPE, MapViewPane } from "./map-view";
 import { writeSchemaFiles } from "./schema-files";
 import { DEFAULT_SETTINGS, type PluginSettings, StructuredContextSettingTab } from "./settings";
@@ -178,17 +178,10 @@ export default class StructuredContextPlugin extends Plugin {
 			effects: setValidationResult.of(
 				result && {
 					result,
-					fieldMap: this.fieldMapOf(result.space),
 					propertiesWidget: view.contentEl.querySelector(".metadata-container") !== null,
 				},
 			),
 		});
-	}
-
-	/** The markdown plugin's fieldMap for a space. structured-context stores plugin names with their prefix. */
-	private fieldMapOf(spaceName: string): FieldMap | undefined {
-		const plugins = this.resolvedConfig.config.spaces.find((s) => s.name === spaceName)?.plugins;
-		return plugins?.["sctx-markdown"]?.fieldMap as FieldMap | undefined;
 	}
 
 	/** Show a notice unless it repeats the last one; a broken schema would otherwise raise one per edit. */
