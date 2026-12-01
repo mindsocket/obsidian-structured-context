@@ -1,7 +1,7 @@
 #!/bin/bash
-# Build the plugin and install it to a local Obsidian vault for testing.
-# Configure vault path in install.json (see install.json.example).
-# The vault folder must exist; the .obsidian/plugins tree is created if missing.
+# Build the plugin and install it to one or more local Obsidian vaults for testing.
+# Configure vaultPaths (array) or vaultPath (string) in install.json (see install.json.example).
+# Each vault folder must exist; the .obsidian/plugins tree is created if missing.
 # data.json (plugin settings) is preserved across reinstalls.
 
 set -euo pipefail
@@ -14,9 +14,16 @@ cd "$(dirname "$0")/.."
 
 [ -f install.json ] || die "install.json not found"
 
-VAULT=$(jq -r 'env.HOME as $h | .vaultPath // "" | gsub("^~"; $h)' install.json)
-[ -n "$VAULT" ] || die "vaultPath missing in install.json"
-[ -d "$VAULT" ] || die "vault folder does not exist: $VAULT"
+VAULTS=()
+while IFS= read -r line; do
+	[ -n "$line" ] && VAULTS+=("$line")
+done < <(jq -r 'env.HOME as $h | (.vaultPaths // (if .vaultPath then [.vaultPath] else [] end))[] | gsub("^~"; $h)' install.json)
+
+[ "${#VAULTS[@]}" -gt 0 ] || die "vaultPaths (or vaultPath) missing in install.json"
+
+for VAULT in "${VAULTS[@]}"; do
+	[ -d "$VAULT" ] || die "vault folder does not exist: $VAULT"
+done
 
 npm run build
 
@@ -27,22 +34,25 @@ done
 ID=$(jq -r '.id // ""' dist/manifest.json)
 [ -n "$ID" ] || die "id missing in dist/manifest.json"
 
-DEST="$VAULT/.obsidian/plugins/$ID"
-mkdir -p "$DEST"
-find "$DEST" -mindepth 1 -maxdepth 1 ! -name data.json -exec rm -rf {} +
-cp -R dist/. "$DEST/"
-
-echo "Installed to $DEST"
-
-# Reinstalling deletes the schemas folder the running plugin points at, so reload it if Obsidian is running
-# with this vault open. Best effort: without the obsidian CLI, or with the vault closed, reload it by hand.
 TIMEOUT=(); command -v timeout >/dev/null && TIMEOUT=(timeout 20)
-if command -v obsidian >/dev/null; then
-	if ${TIMEOUT[@]+"${TIMEOUT[@]}"} obsidian vault="$(basename "$VAULT")" plugin:reload id="$ID" >/dev/null 2>&1; then
-		echo "Reloaded $ID in Obsidian"
+
+for VAULT in "${VAULTS[@]}"; do
+	DEST="$VAULT/.obsidian/plugins/$ID"
+	mkdir -p "$DEST"
+	find "$DEST" -mindepth 1 -maxdepth 1 ! -name data.json -exec rm -rf {} +
+	cp -R dist/. "$DEST/"
+
+	echo "Installed to $DEST"
+
+	# Reinstalling deletes the schemas folder the running plugin points at, so reload it if Obsidian is running
+	# with this vault open. Best effort: without the obsidian CLI, or with the vault closed, reload it by hand.
+	if command -v obsidian >/dev/null; then
+		if ${TIMEOUT[@]+"${TIMEOUT[@]}"} obsidian vault="$(basename "$VAULT")" plugin:reload id="$ID" >/dev/null 2>&1; then
+			echo "Reloaded $ID in Obsidian ($(basename "$VAULT"))"
+		else
+			echo "Could not reload $ID in $(basename "$VAULT"): reload the plugin in Obsidian (the vault must be open)"
+		fi
 	else
-		echo "Could not reload $ID: reload the plugin in Obsidian (the vault must be open)"
+		echo "obsidian CLI not found: reload $ID in Obsidian"
 	fi
-else
-	echo "obsidian CLI not found: reload $ID in Obsidian"
-fi
+done

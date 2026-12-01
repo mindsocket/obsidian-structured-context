@@ -1,3 +1,3 @@
 {
-  "vaultPath": "~/Documents/MyVault"
+  "vaultPaths": ["~/Documents/MyVault"]
 }

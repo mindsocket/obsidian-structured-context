@@ -65,12 +65,12 @@ The plugin reads a config from outside the vault only when it finds one there: t
 npm install              # install dependencies
 npm run build            # build to dist/
 npm run dev              # watch mode, rebuilds on change
-npm run install-to-vault # copy dist/ to configured vault (requires install.json)
+npm run install-to-vault # copy dist/ to configured vault(s) (requires install.json)
 npm test                 # unit tests
 npm run test:smoke       # after a build: install into a throwaway vault and validate fixture notes
 ```
 
 To test your changes locally:
-1. Copy `install.json.example` to `install.json` and set your vault path
+1. Copy `install.json.example` to `install.json` and set your vault path(s)
 2. Run `npm run build && npm run install-to-vault`
 3. Reload the Obsidian plugin
