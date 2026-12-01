@@ -56,7 +56,15 @@ export default class StructuredContextPlugin extends Plugin {
 
 		this.registerEditorExtension([validationField]);
 
-		this.registerView(MAP_VIEW_TYPE, (leaf) => new MapViewPane(leaf, () => this.resolvedConfig));
+		this.registerView(
+			MAP_VIEW_TYPE,
+			(leaf) =>
+				new MapViewPane(
+					leaf,
+					() => this.resolvedConfig,
+					() => this.settings.debounceMs,
+				),
+		);
 		this.addCommand({
 			id: "open-map-view",
 			name: "Open map view",
@@ -86,6 +94,11 @@ export default class StructuredContextPlugin extends Plugin {
 					changed.map((path) => this.spaceOfNote(path)).filter((space) => space !== undefined),
 				);
 				for (const space of spaces) this.spaceChanges.set(space, this.changesIn(space) + 1);
+				if (spaces.size > 0) {
+					for (const leaf of this.app.workspace.getLeavesOfType(MAP_VIEW_TYPE)) {
+						if (leaf.view instanceof MapViewPane) leaf.view.notifySpacesChanged(spaces);
+					}
+				}
 				const open = this.app.workspace.getActiveFile();
 				const openSpace = open && this.spaceOfNote(open.path);
 				if (openSpace && spaces.has(openSpace)) this.scheduleValidation();

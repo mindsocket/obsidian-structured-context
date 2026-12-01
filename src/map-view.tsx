@@ -40,10 +40,14 @@ export class MapViewPane extends ItemView {
 	private state: PaneState = {};
 	// Read once on open: the host reloads the space whenever the config object changes.
 	private resolved: ResolvedConfig | null = null;
+	/** Incremented when notes in the active space change, triggering a reload in place. */
+	private revision = 0;
+	private reloadTimer: number | null = null;
 
 	constructor(
 		leaf: WorkspaceLeaf,
 		private readonly getConfig: () => ResolvedConfig,
+		private readonly getDebounceMs: () => number = () => 500,
 	) {
 		super(leaf);
 	}
@@ -77,12 +81,25 @@ export class MapViewPane extends ItemView {
 		await super.setState(state, result);
 	}
 
+	/** Schedule an in-place reload when any note in the currently displayed space changes. */
+	notifySpacesChanged(spaces: ReadonlySet<string>) {
+		if (!this.state.space || !spaces.has(this.state.space)) return;
+		if (this.reloadTimer) window.clearTimeout(this.reloadTimer);
+		this.reloadTimer = window.setTimeout(() => {
+			this.reloadTimer = null;
+			this.resolved = this.getConfig();
+			this.revision++;
+			this.renderHost();
+		}, this.getDebounceMs());
+	}
+
 	private renderHost() {
 		if (!this.resolved) return;
 		this.root?.render(
 			<MapViewHost
 				resolved={this.resolved}
 				state={this.state}
+				revision={this.revision}
 				onStateChange={(state) => {
 					this.state = state;
 					this.renderHost();
@@ -94,6 +111,8 @@ export class MapViewPane extends ItemView {
 	}
 
 	async onClose() {
+		if (this.reloadTimer) window.clearTimeout(this.reloadTimer);
+		this.reloadTimer = null;
 		this.root?.unmount();
 		this.root = null;
 	}
@@ -144,19 +163,21 @@ async function loadSpace(spaceName: string, config: Config, filter?: string): Pr
 function MapViewHost({
 	resolved,
 	state,
+	revision,
 	onStateChange,
 	onOpenSource,
 }: {
 	resolved: ResolvedConfig;
 	state: PaneState;
+	revision: number;
 	onStateChange: (state: PaneState) => void;
 	onOpenSource: (absolutePath: string) => void;
 }) {
 	const { config } = resolved;
 	const spaceName = state.space ?? "";
 	// The whole space, for its schema; then the space as the map view's filter selects it.
-	const [data, setData] = useState<Space>();
-	const [selection, setSelection] = useState<{ filter: string; data: Space }>();
+	const [data, setData] = useState<{ space: string; value: Space }>();
+	const [selection, setSelection] = useState<{ space: string; filter: string; data: Space }>();
 	const { definitions, definitionErrors } = useMemo(() => {
 		try {
 			const { definitions, errors } = loadMapViews(resolved);
@@ -168,58 +189,78 @@ function MapViewHost({
 	const [error, setError] = useState<string>();
 
 	useEffect(() => {
-		setData(undefined);
+		void revision;
 		setError(undefined);
-		if (!spaceName) return;
+		if (!spaceName) {
+			setData(undefined);
+			return;
+		}
+		// Keep previous data while reloading the same space in place; clear when switching spaces.
+		setData((prev) => (prev?.space === spaceName ? prev : undefined));
 		let current = true;
 		loadSpace(spaceName, config).then(
-			(d) => current && setData(d),
+			(value) => current && setData({ space: spaceName, value }),
 			(e) => current && setError(e instanceof Error ? e.message : String(e)),
 		);
 		return () => {
 			current = false;
 		};
-	}, [config, spaceName]);
+	}, [config, spaceName, revision]);
 
-	const available = mapViewsForSchema(definitions, data?.schemaId);
+	const spaceData = data?.space === spaceName ? data.value : undefined;
+	const available = mapViewsForSchema(definitions, spaceData?.schemaId);
 	const definition = available.find((d) => d.id === state.mapView) ?? available[0];
 	const values = definition ? state.values?.[definition.id] : undefined;
 	const filter = definition ? selectionFilter(definition, values) : undefined;
 
 	useEffect(() => {
-		setSelection(undefined);
-		if (!spaceName || !filter) return;
+		void revision;
+		if (!spaceName || !filter) {
+			setSelection(undefined);
+			return;
+		}
+		setSelection((prev) => (prev?.space === spaceName && prev.filter === filter ? prev : undefined));
 		let current = true;
 		loadSpace(spaceName, config, filter).then(
-			(d) => current && setSelection({ filter, data: d }),
+			(d) => current && setSelection({ space: spaceName, filter, data: d }),
 			(e) => current && setError(e instanceof Error ? e.message : String(e)),
 		);
 		return () => {
 			current = false;
 		};
-	}, [config, spaceName, filter]);
+	}, [config, spaceName, filter, revision]);
 	// Unfiltered data stands in only for map views without a filter, never for a pending selection.
-	const shown = filter ? (selection?.filter === filter ? selection.data : undefined) : data;
+	const shown = filter
+		? selection?.space === spaceName && selection.filter === filter
+			? selection.data
+			: undefined
+		: spaceData;
 
 	// No judge is passed, so only expression rules run (AI-judged rules cost money). Validation runs only when the view asks to show it, against the whole space, and attaches to the full graph.
 	const validationLevel = definition ? viewValidationLevel(definition, values) : "off";
-	const [validation, setValidation] = useState<ValidationResult>();
+	const [validation, setValidation] = useState<{ space: string; result: ValidationResult }>();
 	useEffect(() => {
-		setValidation(undefined);
-		if (!spaceName || validationLevel === "off") return;
+		void revision;
+		if (!spaceName || validationLevel === "off") {
+			setValidation(undefined);
+			return;
+		}
+		setValidation((prev) => (prev?.space === spaceName ? prev : undefined));
 		let current = true;
 		validateSpace(createSpaceContext(spaceName, config)).then(
-			(v) => current && setValidation(v),
+			(result) => current && setValidation({ space: spaceName, result }),
 			(e) => current && setError(e instanceof Error ? e.message : String(e)),
 		);
 		return () => {
 			current = false;
 		};
-	}, [config, spaceName, validationLevel]);
+	}, [config, spaceName, validationLevel, revision]);
 	const { annotations, unattached } = useMemo(
 		() =>
-			data && validation ? annotationsFrom(validation, data.graph) : { annotations: undefined, unattached: [] },
-		[data, validation],
+			spaceData && validation?.space === spaceName
+				? annotationsFrom(validation.result, spaceData.graph)
+				: { annotations: undefined, unattached: [] },
+		[spaceData, validation, spaceName],
 	);
 
 	const setValue = (name: string, value: unknown) => {
@@ -278,7 +319,7 @@ function MapViewHost({
 				</p>
 			))}
 			{error && <p className="sctx-map-view-error">{error}</p>}
-			{data && !definition && <p>No map view applies to this space's schema.</p>}
+			{spaceData && !definition && <p>No map view applies to this space's schema.</p>}
 			{unattached.length > 0 && (
 				<details className="sctx-map-view-unattached">
 					<summary>
