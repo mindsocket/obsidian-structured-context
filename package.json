@@ -1,6 +1,6 @@
 {
 	"name": "obsidian-structured-context",
-	"version": "0.2.3",
+	"version": "0.2.4",
 	"private": true,
 	"description": "Inline validation hints for structured-context spaces in Obsidian.",
 	"main": "dist/main.js",
