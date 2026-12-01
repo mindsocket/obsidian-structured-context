@@ -124,8 +124,13 @@ function toPaneState(state: unknown): PaneState {
 }
 
 /** The definitions bundled with the library, in plugins and next to the config file. */
-function loadMapViews({ config, file }: ResolvedConfig): MapViewDefinition[] {
-	return loadMapViewDefinitions(config, file ? { configDir: dirname(file) } : {});
+function loadMapViews({ config, file }: ResolvedConfig): { definitions: MapViewDefinition[]; errors: string[] } {
+	const errors: string[] = [];
+	const definitions = loadMapViewDefinitions(config, {
+		...(file && { configDir: dirname(file) }),
+		onError: (e) => errors.push(e.message),
+	});
+	return { definitions, errors };
 }
 
 type Space = { schemaId: string | undefined; graph: SpaceGraph };
@@ -152,11 +157,12 @@ function MapViewHost({
 	// The whole space, for its schema; then the space as the map view's filter selects it.
 	const [data, setData] = useState<Space>();
 	const [selection, setSelection] = useState<{ filter: string; data: Space }>();
-	const { definitions, definitionsError } = useMemo(() => {
+	const { definitions, definitionErrors } = useMemo(() => {
 		try {
-			return { definitions: loadMapViews(resolved), definitionsError: undefined };
+			const { definitions, errors } = loadMapViews(resolved);
+			return { definitions, definitionErrors: errors };
 		} catch (e) {
-			return { definitions: [], definitionsError: e instanceof Error ? e.message : String(e) };
+			return { definitions: [], definitionErrors: [e instanceof Error ? e.message : String(e)] };
 		}
 	}, [resolved]);
 	const [error, setError] = useState<string>();
@@ -266,7 +272,11 @@ function MapViewHost({
 					<ParameterControls definition={definition} values={values ?? {}} onChange={setValue} />
 				</div>
 			)}
-			{definitionsError && <p className="sctx-map-view-error">{definitionsError}</p>}
+			{definitionErrors.map((msg) => (
+				<p key={msg} className="sctx-map-view-error">
+					{msg}
+				</p>
+			))}
 			{error && <p className="sctx-map-view-error">{error}</p>}
 			{data && !definition && <p>No map view applies to this space's schema.</p>}
 			{unattached.length > 0 && (
