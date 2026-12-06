@@ -40,7 +40,7 @@ Validation runs when you open a file and after you edit it. Semantic (AI-judged)
 
 The **Open map view** command opens a pane that shows a space visually laid out based on its structure and a map view definition. Map views come from the [map views library](https://github.com/mindsocket/structured-context-map-views): the ones bundled with it, defined in a plugin, or your own `.sctx/map-views/` folder next to your config.
 
-Some map views can overlay **validation** results matching those shown in individual files.
+Some map views can overlay **validation** results matching those shown in individual files. If a space or its schema defines filter views, you can pick one in the map view pane to filter or highlight nodes.
 
 ## Settings
 
