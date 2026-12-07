@@ -4,12 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
 	assembleSpaceGraph,
-	buildSpaceGraph,
 	type Config,
 	createSpaceContext,
 	type ReadSpaceResult,
 	readSpace,
-	resolveFilterViewParameters,
 	type SpaceContext,
 	type SpaceGraph,
 	type SpaceNode,
@@ -18,7 +16,6 @@ import {
 } from "structured-context/api";
 import {
 	annotationsFrom,
-	type FilterParameterSpec,
 	type FilterParameterValues,
 	FilterViewControls,
 	type FilterViewMode,
@@ -27,10 +24,12 @@ import {
 	type MapViewDefinition,
 	mapViewsForSchema,
 	type ParameterValues,
+	resolveFilterViewSelection,
 	selectionFilter,
+	useStickyValue,
 	viewValidationLevel,
 } from "structured-context-map-views";
-import { loadMapViewDefinitions } from "structured-context-map-views/node";
+import { loadMapViewDefinitions, loadMapViewSpace } from "structured-context-map-views/node";
 import type { ResolvedConfig } from "./config-source";
 
 export const MAP_VIEW_TYPE = "structured-context-map-view";
@@ -209,11 +208,7 @@ type LoadedSpace = {
 	graph: SpaceGraph;
 };
 
-type DerivedView = {
-	graph: SpaceGraph;
-	highlighted?: ReadonlySet<SpaceNode["id"]>;
-	filterParameters?: FilterParameterSpec[];
-};
+type DerivedView = Pick<Awaited<ReturnType<typeof loadMapViewSpace>>, "graph" | "highlighted" | "filterParameters">;
 
 /** Read a space once and assemble its unfiltered graph so selections and validation reuse the read. */
 async function loadFullSpace(spaceName: string, config: Config): Promise<LoadedSpace> {
@@ -221,55 +216,6 @@ async function loadFullSpace(spaceName: string, config: Config): Promise<LoadedS
 	const readResult = await readSpace(context);
 	const graph = await assembleSpaceGraph(context, { readResult });
 	return { context, readResult, schemaId: context.schema.$id, graph };
-}
-
-async function deriveView(
-	space: LoadedSpace,
-	regionFilter: string | undefined,
-	filterViewName: string | undefined,
-	filterValues: FilterParameterValues | undefined,
-	filterMode: FilterViewMode,
-): Promise<DerivedView> {
-	let filterParameters: FilterParameterSpec[] | undefined;
-	let filterIds: Set<SpaceNode["id"]> | undefined;
-	let skipHighlight = false;
-
-	if (filterViewName) {
-		filterParameters = resolveFilterViewParameters(space.context, filterViewName, space.graph);
-		const filterParams: Record<string, string[]> = {};
-		for (const [key, vals] of Object.entries(filterValues ?? {})) {
-			if (vals.length > 0) filterParams[key] = [...vals];
-		}
-		const hasSelectedParams = filterParameters.some((param) => (filterParams[param.name]?.length ?? 0) > 0);
-		// Highlighting everything before a parameter is chosen adds noise; wait until one is set.
-		skipHighlight = filterMode === "highlight" && filterParameters.length > 0 && !hasSelectedParams;
-		if (!skipHighlight) {
-			const filterGraph = await assembleSpaceGraph(space.context, {
-				filter: filterViewName,
-				filterParams,
-				readResult: space.readResult,
-			});
-			filterIds = new Set(filterGraph.nodes.keys());
-		}
-	}
-
-	const regionGraph = regionFilter
-		? await assembleSpaceGraph(space.context, { filter: regionFilter, readResult: space.readResult })
-		: space.graph;
-
-	if (filterIds && filterMode === "filter") {
-		const intersected = [...regionGraph.nodes.values()].filter((node) => filterIds.has(node.id));
-		return {
-			graph: buildSpaceGraph(intersected, regionGraph.hierarchy),
-			filterParameters,
-		};
-	}
-
-	return {
-		graph: regionGraph,
-		...(filterIds && filterMode === "highlight" && !skipHighlight ? { highlighted: filterIds } : {}),
-		filterParameters,
-	};
 }
 
 function MapViewHost({
@@ -328,18 +274,16 @@ function MapViewHost({
 		() => (spaceData ? Object.keys(spaceData.context.views).sort((a, b) => a.localeCompare(b)) : []),
 		[spaceData],
 	);
-	const savedFilterView = definition ? state.filterView?.[definition.id] : undefined;
-	const requestedFilterViewName =
-		savedFilterView === undefined ? definition?.filterView?.name : (savedFilterView ?? undefined);
-	const missingFilterViewName =
-		spaceData && requestedFilterViewName && !availableFilterViews.includes(requestedFilterViewName)
-			? requestedFilterViewName
-			: undefined;
-	const activeFilterViewName =
-		spaceData && requestedFilterViewName && !missingFilterViewName ? requestedFilterViewName : undefined;
+	const {
+		requested: requestedFilterViewName,
+		active: activeFilterViewName,
+		missing: missingFilterViewName,
+		mode: effectiveFilterMode,
+	} = resolveFilterViewSelection(definition, spaceData ? availableFilterViews : undefined, {
+		view: definition ? state.filterView?.[definition.id] : undefined,
+		mode: definition ? state.filterMode?.[definition.id] : undefined,
+	});
 	const filterValues = definition ? state.filterValues?.[definition.id] : undefined;
-	const effectiveFilterMode: FilterViewMode =
-		(definition ? state.filterMode?.[definition.id] : undefined) ?? definition?.filterView?.mode ?? "filter";
 
 	const needsDerivation = Boolean(regionFilter || activeFilterViewName);
 	// Same space, map view, and filter view: keep the previous graph mounted while parameter/mode changes or note edits refresh.
@@ -356,22 +300,13 @@ function MapViewHost({
 		[spaceName, regionFilter, activeFilterViewName, effectiveFilterMode, filterValues],
 	);
 
-	// Keep the last loaded filter parameter list across reloads so ticking a checkbox doesn't unmount the open dropdown.
-	// Only cache a result matching the current selection key so switching filter views never stamps view A's params onto view B.
-	const filterParamsScope = activeFilterViewName ? `${spaceName}\0${activeFilterViewName}` : undefined;
-	const [cachedFilterParams, setCachedFilterParams] = useState<{
-		scope: string;
-		parameters: FilterParameterSpec[];
-	}>();
-	useEffect(() => {
-		if (derivationError) {
-			setCachedFilterParams(undefined);
-		} else if (filterParamsScope && derived?.key === selectionKey && derived.value.filterParameters) {
-			setCachedFilterParams({ scope: filterParamsScope, parameters: derived.value.filterParameters });
-		}
-	}, [filterParamsScope, derived, selectionKey, derivationError]);
+	// Keep filter dropdowns mounted while reloads run for the same space and filter view.
 	const filterParameters =
-		filterParamsScope && cachedFilterParams?.scope === filterParamsScope ? cachedFilterParams.parameters : [];
+		useStickyValue(
+			activeFilterViewName ? `${spaceName}\0${activeFilterViewName}` : undefined,
+			derived?.key === selectionKey ? derived.value.filterParameters : undefined,
+			Boolean(derivationError),
+		) ?? [];
 
 	useEffect(() => {
 		if (!spaceData || !needsDerivation) {
@@ -380,9 +315,15 @@ function MapViewHost({
 			return;
 		}
 		setDerivationError(undefined);
-		setDerived((prev) => (prev?.scope === mapScope ? prev : undefined));
 		let current = true;
-		deriveView(spaceData, regionFilter, activeFilterViewName, filterValues, effectiveFilterMode).then(
+		loadMapViewSpace(spaceData.context, {
+			readResult: spaceData.readResult,
+			fullGraph: spaceData.graph,
+			regionFilter,
+			filterView: activeFilterViewName,
+			filterParams: filterValues,
+			filterMode: effectiveFilterMode,
+		}).then(
 			(value) => current && setDerived({ scope: mapScope, key: selectionKey, value }),
 			(e) => {
 				if (!current) return;
@@ -404,11 +345,14 @@ function MapViewHost({
 		selectionKey,
 	]);
 
+	const stickyDerived = useStickyValue(
+		needsDerivation ? mapScope : undefined,
+		derived?.scope === mapScope ? derived.value : undefined,
+		Boolean(derivationError),
+	);
 	// Unfiltered data stands in only for map views without a selection or filter view, never for a pending one.
 	const shown: DerivedView | undefined = needsDerivation
-		? derived?.scope === mapScope
-			? derived.value
-			: undefined
+		? stickyDerived
 		: spaceData
 			? { graph: spaceData.graph }
 			: undefined;
@@ -479,9 +423,6 @@ function MapViewHost({
 		if (spacePath && file) onOpenSource(join(spacePath, file));
 	};
 
-	const showFilterControls = Boolean(requestedFilterViewName || availableFilterViews.length > 0);
-	const hasControls = Boolean(definition && (definition.parameters.length > 0 || showFilterControls));
-
 	return (
 		<div className="sctx-map-view-host">
 			<div className="sctx-map-view-toolbar">
@@ -522,21 +463,19 @@ function MapViewHost({
 					</select>
 				)}
 			</div>
-			{definition && hasControls && (
+			{definition && (
 				<div className="sctx-map-view-parameters">
 					<MapViewControls definition={definition} values={values ?? {}} onChange={setValue} />
-					{showFilterControls && (
-						<FilterViewControls
-							parameters={filterParameters}
-							values={filterValues ?? {}}
-							mode={effectiveFilterMode}
-							onChange={setFilterValue}
-							onModeChange={setFilterMode}
-							availableViews={availableFilterViews}
-							viewName={requestedFilterViewName}
-							onViewChange={setFilterView}
-						/>
-					)}
+					<FilterViewControls
+						parameters={filterParameters}
+						values={filterValues ?? {}}
+						mode={effectiveFilterMode}
+						onChange={setFilterValue}
+						onModeChange={setFilterMode}
+						availableViews={availableFilterViews}
+						viewName={requestedFilterViewName}
+						onViewChange={setFilterView}
+					/>
 				</div>
 			)}
 			{missingFilterViewName && (
