@@ -16,9 +16,8 @@ import {
 } from "structured-context/api";
 import {
 	annotationsFrom,
-	type FilterParameterValues,
 	FilterViewControls,
-	type FilterViewMode,
+	type FilterViewOptions,
 	MapView,
 	MapViewControls,
 	type MapViewDefinition,
@@ -34,18 +33,17 @@ import type { ResolvedConfig } from "./config-source";
 
 export const MAP_VIEW_TYPE = "structured-context-map-view";
 
+/** Saved filter view state; `filterView: null` overrides a definition default to none. */
+type SavedFilterState = Omit<FilterViewOptions, "filterView"> & { filterView?: string | null };
+
 /** What the pane shows, kept in Obsidian's view state so it survives reloads with the workspace. */
 type PaneState = {
 	space?: string;
 	mapView?: string;
 	/** Map view parameter values per map view id. */
 	values?: Record<string, ParameterValues>;
-	/** Filter view parameter values per map view id. */
-	filterValues?: Record<string, FilterParameterValues>;
-	/** Filter view presentation mode per map view id. */
-	filterMode?: Record<string, FilterViewMode>;
-	/** Chosen filter view name per map view id (`null` overrides a definition default to none). */
-	filterView?: Record<string, string | null>;
+	/** Filter view state per map view id. */
+	filters?: Record<string, SavedFilterState>;
 };
 
 /** Obsidian pane hosting map views for a space chosen from the structured-context config. */
@@ -148,45 +146,34 @@ export class MapViewPane extends ItemView {
 /** Keep only well-formed fields of saved view state. */
 function toPaneState(state: unknown): PaneState {
 	if (typeof state !== "object" || state === null) return {};
-	const { space, mapView, values, filterValues, filterMode, filterView } = state as Record<string, unknown>;
+	const { space, mapView, values, filters } = state as Record<string, unknown>;
+	const parsedFilters = parseSavedFilters(filters);
 	return {
 		...(typeof space === "string" && { space }),
 		...(typeof mapView === "string" && { mapView }),
 		...(typeof values === "object" && values !== null && { values: values as PaneState["values"] }),
-		...(parseSavedFilterValues(filterValues) && { filterValues: parseSavedFilterValues(filterValues) }),
-		...(parseSavedFilterMode(filterMode) && { filterMode: parseSavedFilterMode(filterMode) }),
-		...(parseSavedFilterView(filterView) && { filterView: parseSavedFilterView(filterView) }),
+		...(parsedFilters && { filters: parsedFilters }),
 	};
 }
 
-function parseSavedFilterView(raw: unknown): PaneState["filterView"] | undefined {
+function parseSavedFilters(raw: unknown): PaneState["filters"] | undefined {
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
-	const result: Record<string, string | null> = {};
-	for (const [viewId, name] of Object.entries(raw as Record<string, unknown>)) {
-		if (typeof name === "string" || name === null) result[viewId] = name;
-	}
-	return result;
-}
-
-function parseSavedFilterValues(raw: unknown): PaneState["filterValues"] | undefined {
-	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
-	const result: Record<string, FilterParameterValues> = {};
-	for (const [viewId, viewParams] of Object.entries(raw as Record<string, unknown>)) {
-		if (typeof viewParams !== "object" || viewParams === null || Array.isArray(viewParams)) continue;
-		const clean: Record<string, string[]> = {};
-		for (const [paramName, list] of Object.entries(viewParams as Record<string, unknown>)) {
-			if (Array.isArray(list)) clean[paramName] = list.filter((item): item is string => typeof item === "string");
+	const result: Record<string, SavedFilterState> = {};
+	for (const [viewId, entry] of Object.entries(raw as Record<string, unknown>)) {
+		if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+		const { filterView, filterMode, filterParams } = entry as Record<string, unknown>;
+		const clean: SavedFilterState = {};
+		if (typeof filterView === "string" || filterView === null) clean.filterView = filterView;
+		if (filterMode === "filter" || filterMode === "highlight") clean.filterMode = filterMode;
+		if (typeof filterParams === "object" && filterParams !== null && !Array.isArray(filterParams)) {
+			const params: Record<string, string[]> = {};
+			for (const [paramName, list] of Object.entries(filterParams as Record<string, unknown>)) {
+				if (Array.isArray(list))
+					params[paramName] = list.filter((item): item is string => typeof item === "string");
+			}
+			clean.filterParams = params;
 		}
 		result[viewId] = clean;
-	}
-	return result;
-}
-
-function parseSavedFilterMode(raw: unknown): PaneState["filterMode"] | undefined {
-	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
-	const result: Record<string, FilterViewMode> = {};
-	for (const [viewId, mode] of Object.entries(raw as Record<string, unknown>)) {
-		if (mode === "filter" || mode === "highlight") result[viewId] = mode;
 	}
 	return result;
 }
@@ -274,16 +261,17 @@ function MapViewHost({
 		() => (spaceData ? Object.keys(spaceData.context.views).sort((a, b) => a.localeCompare(b)) : []),
 		[spaceData],
 	);
+	const savedFilter = definition ? state.filters?.[definition.id] : undefined;
 	const {
 		requested: requestedFilterViewName,
 		active: activeFilterViewName,
 		missing: missingFilterViewName,
 		mode: effectiveFilterMode,
 	} = resolveFilterViewSelection(definition, spaceData ? availableFilterViews : undefined, {
-		view: definition ? state.filterView?.[definition.id] : undefined,
-		mode: definition ? state.filterMode?.[definition.id] : undefined,
+		view: savedFilter?.filterView,
+		mode: savedFilter?.filterMode,
 	});
-	const filterValues = definition ? state.filterValues?.[definition.id] : undefined;
+	const filterValues = savedFilter?.filterParams;
 
 	const needsDerivation = Boolean(regionFilter || activeFilterViewName);
 	// Same space, map view, and filter view: keep the previous graph mounted while parameter/mode changes or note edits refresh.
@@ -392,28 +380,11 @@ function MapViewHost({
 		});
 	};
 
-	const setFilterValue = (name: string, next: string[]) => {
+	const updateFilter = (patch: Partial<SavedFilterState>) => {
 		if (!definition) return;
 		onStateChange({
 			...state,
-			filterValues: { ...state.filterValues, [definition.id]: { ...filterValues, [name]: next } },
-		});
-	};
-
-	const setFilterMode = (mode: FilterViewMode) => {
-		if (!definition) return;
-		onStateChange({
-			...state,
-			filterMode: { ...state.filterMode, [definition.id]: mode },
-		});
-	};
-
-	const setFilterView = (name: string | undefined) => {
-		if (!definition) return;
-		onStateChange({
-			...state,
-			filterView: { ...state.filterView, [definition.id]: name ?? null },
-			filterValues: { ...state.filterValues, [definition.id]: {} },
+			filters: { ...state.filters, [definition.id]: { ...savedFilter, ...patch } },
 		});
 	};
 
@@ -434,9 +405,7 @@ function MapViewHost({
 							...state,
 							space: e.target.value,
 							mapView: undefined,
-							filterValues: undefined,
-							filterMode: undefined,
-							filterView: undefined,
+							filters: undefined,
 						})
 					}
 					aria-label="Space"
@@ -470,11 +439,11 @@ function MapViewHost({
 						parameters={filterParameters}
 						values={filterValues ?? {}}
 						mode={effectiveFilterMode}
-						onChange={setFilterValue}
-						onModeChange={setFilterMode}
+						onChange={(name, next) => updateFilter({ filterParams: { ...filterValues, [name]: next } })}
+						onModeChange={(filterMode) => updateFilter({ filterMode })}
 						availableViews={availableFilterViews}
 						viewName={requestedFilterViewName}
-						onViewChange={setFilterView}
+						onViewChange={(name) => updateFilter({ filterView: name ?? null, filterParams: {} })}
 					/>
 				</div>
 			)}
