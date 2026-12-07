@@ -70,6 +70,10 @@
 	padding-bottom: var(--size-4-2);
 }
 
+.sctx-map-view-parameters:empty {
+	display: none;
+}
+
 .sctx-map-view-body {
 	flex: 1;
 	min-height: 0;
