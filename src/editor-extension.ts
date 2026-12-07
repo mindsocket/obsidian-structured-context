@@ -2,7 +2,7 @@ import { RangeSetBuilder, StateEffect, StateField, type Text } from "@codemirror
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import type { FileValidationResult, ValidationIssue } from "structured-context/types";
 
-export type Severity = ValidationIssue["severity"];
+type Severity = ValidationIssue["severity"];
 
 const SEVERITY_ORDER: Severity[] = ["error", "warning", "info"];
 const GLYPH: Record<Severity, string> = { error: "✖", warning: "⚠", info: "ⓘ" };
@@ -16,7 +16,7 @@ export interface ShownResult {
 
 export const setValidationResult = StateEffect.define<ShownResult | null>();
 
-export interface PlannedIssue {
+interface PlannedIssue {
 	severity: Severity;
 	message: string;
 }
