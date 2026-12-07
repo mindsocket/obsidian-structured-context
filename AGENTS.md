@@ -18,6 +18,7 @@ Obsidian needs CommonJS, but `structured-context` is ESM and uses `import.meta` 
 ```bash
 npm run lint       # biome (format and lint), then eslint with eslint-plugin-obsidianmd
 npm run typecheck
+npm run check:hygiene  # knip and jscpd: unused code and dependencies, duplicated code
 npm test           # unit tests in tests/unit
 npm run test:smoke # after `npm run build`: installs the build into a throwaway vault and loads it outside Obsidian
 ```
