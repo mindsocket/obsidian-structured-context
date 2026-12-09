@@ -1,6 +1,17 @@
-import { appendFileSync, cpSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+	appendFileSync,
+	cpSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { builtinModules, createRequire } from "node:module";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import esbuild from "esbuild";
 
@@ -43,6 +54,52 @@ const copyAssets = {
 			// Plugin styles plus the map-views library's prebuilt stylesheet.
 			const mapViewsCss = readFileSync(require.resolve("structured-context-map-views/styles.css"), "utf8");
 			writeFileSync("dist/styles.css", `${readFileSync("styles.css", "utf8")}\n${mapViewsCss}`);
+		});
+	},
+};
+
+function readInstallVaults() {
+	if (!existsSync("install.json")) return [];
+	const cfg = JSON.parse(readFileSync("install.json", "utf8"));
+	const raw = Array.isArray(cfg.vaultPaths)
+		? cfg.vaultPaths
+		: typeof cfg.vaultPath === "string"
+			? [cfg.vaultPath]
+			: [];
+	return raw.map((p) => p.replace(/^~(?=$|\/)/, homedir())).filter((p) => existsSync(p));
+}
+
+// Watch mode: gate vault sync on `tsc --noEmit` so broken intermediate saves never disable the plugin,
+// copy only the three release assets (preserving data.json), and reload via the obsidian CLI when available.
+const syncToVaults = {
+	name: "sync-to-vaults",
+	setup(build) {
+		const tscBin = require.resolve("typescript/bin/tsc");
+		build.onEnd((result) => {
+			if (result.errors.length > 0) return;
+			const vaults = readInstallVaults();
+			if (vaults.length === 0) return;
+
+			const check = spawnSync(process.execPath, [tscBin, "--noEmit"], { stdio: "inherit" });
+			if (check.status !== 0) {
+				console.error("[dev] Typecheck failed; skipping vault sync");
+				return;
+			}
+
+			const { id } = JSON.parse(readFileSync("dist/manifest.json", "utf8"));
+			for (const vault of vaults) {
+				const dest = join(vault, ".obsidian", "plugins", id);
+				mkdirSync(dest, { recursive: true });
+				for (const file of ["main.js", "manifest.json", "styles.css"]) {
+					cpSync(join("dist", file), join(dest, file));
+				}
+				const reload = spawnSync("obsidian", [`vault=${basename(vault)}`, "plugin:reload", `id=${id}`], {
+					timeout: 10_000,
+					stdio: "ignore",
+				});
+				const status = reload.status === 0 ? "and reloaded" : "(reload manually in Obsidian)";
+				console.log(`[dev] Synced ${id} to ${basename(vault)} ${status}`);
+			}
 		});
 	},
 };
@@ -164,7 +221,13 @@ if you want to view the source, please visit the github repository of this plugi
 const prod = process.argv[2] === "production";
 
 const context = await esbuild.context({
-	plugins: [embeddedSchemas, withoutCliPlugins, withoutScriptInjection, copyAssets, licenceNotices],
+	plugins: [
+		embeddedSchemas,
+		withoutCliPlugins,
+		withoutScriptInjection,
+		copyAssets,
+		...(prod ? [licenceNotices] : [syncToVaults]),
+	],
 	metafile: prod,
 	// licenceNotices covers every bundled package; esbuild's own block covers only those with legal comments
 	legalComments: "none",
