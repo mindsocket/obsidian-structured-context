@@ -11,7 +11,7 @@ pre-commit:
     eslint:
       priority: 2
       glob: "*.{js,mjs,ts,tsx,json}"
-      run: npx eslint --fix --no-warn-ignored {staged_files}
+      run: npx eslint --no-inline-config --fix --no-warn-ignored {staged_files}
       stage_fixed: true
     typecheck:
       priority: 3

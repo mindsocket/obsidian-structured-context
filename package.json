@@ -13,8 +13,8 @@
 		"test:smoke": "node scripts/smoke-test.mjs",
 		"install-to-vault": "bash scripts/install-to-vault.sh",
 		"version": "node version-bump.mjs",
-		"lint": "biome check && eslint .",
-		"lint:fix": "biome check --write && eslint --fix .",
+		"lint": "biome check && eslint --no-inline-config .",
+		"lint:fix": "biome check --write && eslint --no-inline-config --fix .",
 		"check:unused": "knip",
 		"check:duplicates": "jscpd",
 		"check:hygiene": "npm run check:unused && npm run check:duplicates"
