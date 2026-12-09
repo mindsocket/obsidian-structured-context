@@ -29,7 +29,7 @@ npm run test:smoke # after `npm run build`: installs the build into a throwaway 
 
 ## Releases
 
-Use the `/release <major|minor|patch>` skill. Tags have no `v` prefix (Obsidian requires this); pushing the tag runs `.github/workflows/release.yml`.
+Use the `/release <major|minor|patch>` skill, which dispatches `.github/workflows/release.yml` on `main` to bump, tag (no `v` prefix, as Obsidian requires), and create the GitHub release.
 
 ## Trying changes in a vault
 

@@ -1,26 +1,33 @@
 ---
 name: release
-description: Cut a release of the Obsidian plugin. Use when the user asks to cut a release, publish a new version, or run /release <major|minor|patch>.
+description: Cut a release of the structured-context Obsidian plugin. Use when the user asks to cut a release, publish a new version, or run /release <major|minor|patch>.
 ---
 
 ## Task
 
-Cut a **$ARGUMENTS** release (major, minor, or patch). The plugin is released as a GitHub release carrying `main.js`, `manifest.json` and `styles.css`, which Obsidian installs; it is not published to npm.
+Cut a **$ARGUMENTS** release (major, minor, or patch). The plugin is released as a GitHub release carrying `main.js`, `manifest.json` and `styles.css`, which Obsidian installs; it is not published to npm. Releases run in GitHub Actions (`.github/workflows/release.yml`), which runs CI checks, bumps `package.json`, `manifest.json` and `versions.json`, pushes the commit and tag (no `v` prefix) to `main` atomically, attests the build, and creates the GitHub release.
 
-1. Verify the branch is `main`, the working tree is clean and `package.json` has no `file:` dependencies (a release must build from the registry). If not, stop and tell the user. If `minAppVersion` in `manifest.json` should change for this release, do that first and commit it: the version script copies it into `versions.json`.
+1. Check whether local `main` has unpushed commits or uncommitted changes that should land first (`git status -sb`). If `minAppVersion` in `manifest.json` should change for this release, commit and push that first: the release workflow copies it into `versions.json`.
 
-2. Bump the version:
+2. Trigger the Release workflow on `main`:
    ```
-   npm version $ARGUMENTS
+   gh workflow run release.yml --ref main -f bump=$ARGUMENTS
    ```
-   This runs lint, the unit tests, the build and the smoke test (`preversion`), bumps `package.json`, `manifest.json` and `versions.json`, commits, tags (no `v` prefix, see `.npmrc`) and pushes the commit and tag (`postversion`). If any check fails, stop and report the errors.
 
-3. The tag push starts `.github/workflows/release.yml`, which checks the tag is on `main` and matches `manifest.json` and `versions.json`, rebuilds, tests and creates the GitHub release. Wait for it:
+3. Watch the workflow run to completion:
    ```
-   v=$(jq -r .version manifest.json)
-   gh run watch "$(gh run list --workflow Release --branch "$v" --limit 1 --json databaseId --jq '.[0].databaseId')" --exit-status
+   sleep 5
+   id=$(gh run list --workflow release.yml --branch main --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
+   gh run watch "$id" --exit-status
+   ```
+   If it fails, show the user `gh run view "$id" --log-failed`. For a transient failure after the tag is pushed, offer `gh run rerun "$id" --failed`. If the code needs a fix, fix it on `main` and cut a new patch release; never move or reuse a tag.
+
+4. Fetch the new tag and verify the GitHub release assets:
+   ```
+   git fetch origin main --tags
+   v=$(git describe --tags --abbrev=0 origin/main)
    gh release view "$v" --json assets --jq '.assets[].name'
    ```
-   The assets must be `main.js`, `manifest.json` and `styles.css`. If the run fails, stop and report it; fix forward with a patch release rather than moving the tag.
+   The assets must be `main.js`, `manifest.json` and `styles.css`.
 
-4. Tell the user the release is up, and that `npm run install-to-vault` installs a local build for testing.
+5. Tell the user the release is up, and that `npm run install-to-vault` installs a local build for testing.
