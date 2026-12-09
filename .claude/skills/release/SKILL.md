@@ -18,8 +18,13 @@ Cut a **$ARGUMENTS** release (major, minor, or patch). `.github/workflows/releas
    ```
    On failure, show `gh run view "$id" --log-failed` (offer `gh run rerun "$id" --failed` for transient failures; never move or reuse a tag).
 
-3. Fetch and report the released version:
+3. Pull the release commit onto `main` and report the released version:
    ```
-   git fetch origin main --tags
+   git pull --ff-only origin main --tags
    git describe --tags --abbrev=0 origin/main
+   ```
+
+4. If `install.json` exists, install the released build into the configured local vaults:
+   ```
+   npm run install-to-vault
    ```
