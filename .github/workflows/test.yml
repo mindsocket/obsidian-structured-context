@@ -7,7 +7,40 @@ on:
     workflow_call:
 
 jobs:
-    build:
+    checks:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v6
+            - name: Use Node.js 22.x
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 22.x
+                  cache: "npm"
+            - run: npm ci
+            - id: typecheck
+              run: npm run typecheck
+              continue-on-error: true
+            - id: lint
+              run: npm run lint
+              continue-on-error: true
+            - id: hygiene
+              run: npm run check:hygiene
+              continue-on-error: true
+            - name: Fail if any check failed
+              if: steps.typecheck.outcome == 'failure' || steps.lint.outcome == 'failure' || steps.hygiene.outcome == 'failure'
+              env:
+                  TYPECHECK: ${{ steps.typecheck.outcome }}
+                  LINT: ${{ steps.lint.outcome }}
+                  HYGIENE: ${{ steps.hygiene.outcome }}
+              run: |
+                  failed=""
+                  [ "$TYPECHECK" = "failure" ] && failed="$failed typecheck"
+                  [ "$LINT" = "failure" ] && failed="$failed lint"
+                  [ "$HYGIENE" = "failure" ] && failed="$failed check:hygiene"
+                  echo "::error::Failed checks:$failed"
+                  exit 1
+
+    test:
         runs-on: ubuntu-latest
 
         strategy:
@@ -24,11 +57,24 @@ jobs:
                   cache: "npm"
             - run: npm ci
             - run: npm run build
-            - run: npm run lint
-            - run: npm run check:hygiene
-            - run: npm test
+            - id: unit
+              run: npm test
+              continue-on-error: true
             # Installs the release files into a throwaway vault and loads the plugin outside Obsidian
-            - run: npm run test:smoke
+            - id: smoke
+              run: npm run test:smoke
+              continue-on-error: true
+            - name: Fail if any test failed
+              if: steps.unit.outcome == 'failure' || steps.smoke.outcome == 'failure'
+              env:
+                  UNIT: ${{ steps.unit.outcome }}
+                  SMOKE: ${{ steps.smoke.outcome }}
+              run: |
+                  failed=""
+                  [ "$UNIT" = "failure" ] && failed="$failed test"
+                  [ "$SMOKE" = "failure" ] && failed="$failed test:smoke"
+                  echo "::error::Failed tests:$failed"
+                  exit 1
 
     scanner-lint:
         runs-on: ubuntu-latest
