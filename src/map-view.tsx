@@ -16,25 +16,28 @@ import {
 } from "structured-context/api";
 import {
 	annotationsFrom,
+	type FilterParameterValues,
 	FilterViewControls,
-	type FilterViewOptions,
+	type FilterViewMode,
 	MapView,
 	MapViewControls,
 	type MapViewDefinition,
 	mapViewsForSchema,
 	type ParameterValues,
-	resolveFilterViewSelection,
-	selectionFilter,
-	useStickyValue,
+	useFilterView,
 	viewValidationLevel,
 } from "structured-context-map-views";
-import { loadMapViewDefinitions, loadMapViewSpace } from "structured-context-map-views/node";
+import { loadMapViewDefinitions } from "structured-context-map-views/node";
 import type { ResolvedConfig } from "./config-source";
 
 export const MAP_VIEW_TYPE = "structured-context-map-view";
 
 /** Saved filter view state; `filterView: null` overrides a definition default to none. */
-type SavedFilterState = Omit<FilterViewOptions, "filterView"> & { filterView?: string | null };
+type SavedFilterState = {
+	filterView?: string | null;
+	filterMode?: FilterViewMode;
+	filterParams?: FilterParameterValues;
+};
 
 /** What the pane shows, kept in Obsidian's view state so it survives reloads with the workspace. */
 type PaneState = {
@@ -195,8 +198,6 @@ type LoadedSpace = {
 	graph: SpaceGraph;
 };
 
-type DerivedView = Pick<Awaited<ReturnType<typeof loadMapViewSpace>>, "graph" | "highlighted" | "filterParameters">;
-
 /** Read a space once and assemble its unfiltered graph so selections and validation reuse the read. */
 async function loadFullSpace(spaceName: string, config: Config): Promise<LoadedSpace> {
 	const context = createSpaceContext(spaceName, config);
@@ -221,7 +222,6 @@ function MapViewHost({
 	const { config } = resolved;
 	const spaceName = state.space ?? "";
 	const [data, setData] = useState<{ space: string; value: LoadedSpace }>();
-	const [derived, setDerived] = useState<{ scope: string; key: string; value: DerivedView }>();
 	const { definitions, definitionErrors } = useMemo(() => {
 		try {
 			const { definitions, errors } = loadMapViews(resolved);
@@ -231,7 +231,6 @@ function MapViewHost({
 		}
 	}, [resolved]);
 	const [spaceError, setSpaceError] = useState<string>();
-	const [derivationError, setDerivationError] = useState<string>();
 
 	useEffect(() => {
 		void revision;
@@ -256,94 +255,13 @@ function MapViewHost({
 	const available = mapViewsForSchema(definitions, spaceData?.schemaId);
 	const definition = available.find((d) => d.id === state.mapView) ?? available[0];
 	const values = definition ? state.values?.[definition.id] : undefined;
-	const regionFilter = definition ? selectionFilter(definition, values) : undefined;
-	const availableFilterViews = useMemo(
-		() => (spaceData ? Object.keys(spaceData.context.views).sort((a, b) => a.localeCompare(b)) : []),
-		[spaceData],
-	);
 	const savedFilter = definition ? state.filters?.[definition.id] : undefined;
-	const {
-		requested: requestedFilterViewName,
-		active: activeFilterViewName,
-		missing: missingFilterViewName,
-		mode: effectiveFilterMode,
-	} = resolveFilterViewSelection(definition, spaceData ? availableFilterViews : undefined, {
+	const filterValues = savedFilter?.filterParams;
+	const filter = useFilterView(spaceData?.graph, spaceData?.context.views, definition, {
 		view: savedFilter?.filterView,
 		mode: savedFilter?.filterMode,
+		values: filterValues,
 	});
-	const filterValues = savedFilter?.filterParams;
-
-	const needsDerivation = Boolean(regionFilter || activeFilterViewName);
-	// Same space, map view, and filter view: keep the previous graph mounted while parameter/mode changes or note edits refresh.
-	const mapScope = `${spaceName}\0${definition?.id ?? ""}\0${activeFilterViewName ?? ""}`;
-	const selectionKey = useMemo(
-		() =>
-			JSON.stringify([
-				spaceName,
-				regionFilter ?? null,
-				activeFilterViewName ?? null,
-				effectiveFilterMode,
-				filterValues ?? null,
-			]),
-		[spaceName, regionFilter, activeFilterViewName, effectiveFilterMode, filterValues],
-	);
-
-	// Keep filter dropdowns mounted while reloads run for the same space and filter view.
-	const filterParameters =
-		useStickyValue(
-			activeFilterViewName ? `${spaceName}\0${activeFilterViewName}` : undefined,
-			derived?.key === selectionKey ? derived.value.filterParameters : undefined,
-			Boolean(derivationError),
-		) ?? [];
-
-	useEffect(() => {
-		if (!spaceData || !needsDerivation) {
-			setDerived(undefined);
-			setDerivationError(undefined);
-			return;
-		}
-		setDerivationError(undefined);
-		let current = true;
-		loadMapViewSpace(spaceData.context, {
-			readResult: spaceData.readResult,
-			fullGraph: spaceData.graph,
-			regionFilter,
-			filterView: activeFilterViewName,
-			filterParams: filterValues,
-			filterMode: effectiveFilterMode,
-		}).then(
-			(value) => current && setDerived({ scope: mapScope, key: selectionKey, value }),
-			(e) => {
-				if (!current) return;
-				setDerived(undefined);
-				setDerivationError(e instanceof Error ? e.message : String(e));
-			},
-		);
-		return () => {
-			current = false;
-		};
-	}, [
-		spaceData,
-		needsDerivation,
-		mapScope,
-		regionFilter,
-		activeFilterViewName,
-		filterValues,
-		effectiveFilterMode,
-		selectionKey,
-	]);
-
-	const stickyDerived = useStickyValue(
-		needsDerivation ? mapScope : undefined,
-		derived?.scope === mapScope ? derived.value : undefined,
-		Boolean(derivationError),
-	);
-	// Unfiltered data stands in only for map views without a selection or filter view, never for a pending one.
-	const shown: DerivedView | undefined = needsDerivation
-		? stickyDerived
-		: spaceData
-			? { graph: spaceData.graph }
-			: undefined;
 
 	// No judge is passed, so only expression rules run (AI-judged rules cost money). Validation runs only when the view asks to show it, against the whole space, and attaches to the full graph.
 	const validationLevel = definition ? viewValidationLevel(definition, values) : "off";
@@ -363,7 +281,7 @@ function MapViewHost({
 			current = false;
 		};
 	}, [spaceData, spaceName, validationLevel]);
-	const error = spaceError ?? derivationError;
+	const error = spaceError ?? filter.error;
 	const { annotations, unattached } = useMemo(
 		() =>
 			spaceData && validation?.space === spaceName
@@ -436,20 +354,20 @@ function MapViewHost({
 				<div className="sctx-map-view-parameters">
 					<MapViewControls definition={definition} values={values ?? {}} onChange={setValue} />
 					<FilterViewControls
-						parameters={filterParameters}
+						parameters={filter.parameters}
 						values={filterValues ?? {}}
-						mode={effectiveFilterMode}
+						mode={filter.mode}
 						onChange={(name, next) => updateFilter({ filterParams: { ...filterValues, [name]: next } })}
 						onModeChange={(filterMode) => updateFilter({ filterMode })}
-						availableViews={availableFilterViews}
-						viewName={requestedFilterViewName}
+						availableViews={filter.availableViews}
+						viewName={filter.requestedView}
 						onViewChange={(name) => updateFilter({ filterView: name ?? null, filterParams: {} })}
 					/>
 				</div>
 			)}
-			{missingFilterViewName && (
+			{filter.missingView && (
 				<p className="sctx-map-view-notice">
-					Filter view "{missingFilterViewName}" is not defined in this space or its schema.
+					Filter view "{filter.missingView}" is not defined in this space or its schema.
 				</p>
 			)}
 			{definitionErrors.map((msg) => (
@@ -491,13 +409,14 @@ function MapViewHost({
 				</details>
 			)}
 			<div className="sctx-map-view-body">
-				{shown && definition && (
+				{filter.graph && definition && (
 					<MapView
 						definition={definition}
-						graph={shown.graph}
+						graph={filter.graph}
 						values={values}
+						views={spaceData?.context.views}
 						annotations={annotations}
-						highlighted={shown.highlighted}
+						highlighted={filter.highlighted}
 						onNodeSelect={openNode}
 					/>
 				)}
