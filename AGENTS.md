@@ -33,7 +33,7 @@ Use the `/release <major|minor|patch>` skill, which dispatches `.github/workflow
 
 ## Trying changes in a vault
 
-`npm run build && npm run install-to-vault` (vault path from `install.json`, copied from `install.json.example`), then `obsidian plugin:reload id=structured-context`. `install-to-vault` replaces the plugin folder, so check it for a `data.json` (saved settings) first.
+`npm run build && npm run install-to-vault` (vault path from `install.json`, copied from `install.json.example`), then `obsidian plugin:reload id=structured-context`. In watch mode (`npm run dev`), clean rebuilds that pass `tsc --noEmit` automatically copy the release assets to vaults in `install.json` (preserving `data.json`) and reload via the `obsidian` CLI.
 
 The `obsidian` CLI drives the running app, so agents can verify changes without asking the user to click around:
 
