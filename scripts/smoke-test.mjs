@@ -1,7 +1,7 @@
 // Install the release assets into a throwaway vault and load the plugin outside Obsidian, so a bad
 // bundle or a missing runtime file fails here rather than after a release. Run `npm run build` first.
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -40,6 +40,19 @@ try {
 
 	const { FileSystemAdapter } = createRequire(import.meta.url)("obsidian");
 	const manifest = JSON.parse(readFileSync(join(pluginDir, "manifest.json"), "utf8"));
+	// Obsidian Sync Standard rejects files over 5 MiB.
+	const MAX_BUNDLE_BYTES = 5 * 1024 * 1024;
+	const WARN_BUNDLE_BYTES = 4.5 * 1024 * 1024;
+	const bundleBytes = statSync(join(pluginDir, "main.js")).size;
+	const bundleMb = (bundleBytes / (1024 * 1024)).toFixed(2);
+	if (bundleBytes > WARN_BUNDLE_BYTES && bundleBytes <= MAX_BUNDLE_BYTES) {
+		console.warn(`warning: dist/main.js is ${bundleMb} MiB (approaching 5 MiB Obsidian Sync Standard limit)`);
+	}
+	assert.ok(
+		bundleBytes <= MAX_BUNDLE_BYTES,
+		`dist/main.js is ${bundleMb} MiB, exceeding the 5 MiB Obsidian Sync Standard limit`,
+	);
+
 	// Obsidian community plugin review rejects bundles that create <script> elements at runtime,
 	// and CLI-only renderers (miro, map-views) must stay out of the bundle.
 	const bundle = readFileSync(join(pluginDir, "main.js"), "utf8");
@@ -101,7 +114,7 @@ try {
 		offered.some((l) => l.source === "core" && l.schema === "strategy_general.json" && !l.partial),
 		"bundled schemas were not listed",
 	);
-	console.log("smoke ok");
+	console.log(`smoke ok (main.js: ${bundleMb} MiB)`);
 } finally {
 	rmSync(vault, { recursive: true, force: true });
 }
