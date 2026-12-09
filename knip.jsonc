@@ -6,5 +6,7 @@
 		// The smoke test resolves "obsidian" to this stub by path.
 		"tests/smoke/stubs/obsidian/index.js"
 	],
-	"project": ["src/**/*.{ts,tsx}!", "scripts/**/*.mjs", "tests/**/*.{ts,js}", "*.{mjs,mts}"]
+	"project": ["src/**/*.{ts,tsx}!", "scripts/**/*.mjs", "tests/**/*.{ts,js}", "*.{mjs,mts}"],
+	// External Obsidian desktop CLI, invoked optionally during watch mode.
+	"ignoreBinaries": ["obsidian"]
 }

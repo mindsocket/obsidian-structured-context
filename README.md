@@ -64,7 +64,7 @@ The plugin reads a config from outside the vault only when it finds one there: t
 ```bash
 npm install              # install dependencies
 npm run build            # build to dist/
-npm run dev              # watch mode, rebuilds on change
+npm run dev              # watch mode, rebuilds and syncs to vaults in install.json
 npm run install-to-vault # copy dist/ to configured vault(s) (requires install.json)
 npm test                 # unit tests
 npm run test:smoke       # after a build: install into a throwaway vault and validate fixture notes
