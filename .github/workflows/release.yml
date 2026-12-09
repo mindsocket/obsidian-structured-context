@@ -1,38 +1,102 @@
 name: Release
 
-# Push a version tag (created by `npm version`) to publish a GitHub release.
-# Obsidian installs a plugin from the release's main.js, manifest.json and styles.css.
+# Dispatched from main (via the /release skill or GitHub Actions UI): runs tests,
+# bumps package.json, manifest.json and versions.json, commits and tags main atomically
+# (no `v` prefix, as Obsidian requires), and publishes a GitHub release carrying
+# main.js, manifest.json and styles.css.
 on:
-    push:
-        tags: ["[0-9]+.[0-9]+.[0-9]+"]
+    workflow_dispatch:
+        inputs:
+            bump:
+                description: Semver bump to release
+                required: true
+                type: choice
+                options:
+                    - patch
+                    - minor
+                    - major
 
 permissions:
-    contents: write
-    id-token: write
-    attestations: write
+    contents: read
+
+concurrency:
+    group: release
+    cancel-in-progress: false
 
 jobs:
-    release:
+    test:
+        uses: ./.github/workflows/test.yml
+
+    bump:
+        needs: test
         runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        outputs:
+            version: ${{ steps.bump.outputs.version }}
+            tag: ${{ steps.bump.outputs.tag }}
+        steps:
+            - name: Verify release runs on main
+              run: |
+                  if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+                      echo "::error::Releases must run on main (got $GITHUB_REF)"
+                      exit 1
+                  fi
+            - uses: actions/checkout@v6
+              with:
+                  ref: ${{ github.sha }}
+                  fetch-depth: 0
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 22.x
+            - name: Verify package.json has no file dependencies
+              run: |
+                  if grep -q '"file:' package.json; then
+                      echo "::error::package.json contains a file: dependency; releases must build from the registry"
+                      exit 1
+                  fi
+            - name: Bump version, manifest, and versions.json
+              id: bump
+              run: |
+                  npm version --no-git-tag-version "${{ inputs.bump }}"
+                  v=$(jq -r .version manifest.json)
+                  echo "version=$v" >>"$GITHUB_OUTPUT"
+                  echo "tag=$v" >>"$GITHUB_OUTPUT"
+            - name: Commit, tag, and push atomically
+              env:
+                  TAG: ${{ steps.bump.outputs.tag }}
+              run: |
+                  git config user.name "github-actions[bot]"
+                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                  git add -A
+                  git commit -m "$TAG"
+                  git tag -a "$TAG" -m "$TAG"
+                  git push --atomic origin HEAD:refs/heads/main "refs/tags/$TAG"
+
+    publish:
+        needs: bump
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+            id-token: write
+            attestations: write
         steps:
             - uses: actions/checkout@v6
               with:
-                  fetch-depth: 0
-            - name: Check the tag is on main
-              run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+                  ref: refs/tags/${{ needs.bump.outputs.tag }}
             - uses: actions/setup-node@v4
               with:
                   node-version: 22.x
                   cache: "npm"
             - run: npm ci
             - run: npm run build
-            - run: npm run lint
-            - run: npm test
             - run: npm run test:smoke
             - name: Check the tag matches the manifest and versions.json
+              env:
+                  TAG: ${{ needs.bump.outputs.tag }}
               run: |
-                  test "$(jq -r .version manifest.json)" = "$GITHUB_REF_NAME"
-                  test "$(jq -r --arg v "$GITHUB_REF_NAME" '.[$v]' versions.json)" = "$(jq -r .minAppVersion manifest.json)"
+                  test "$(jq -r .version manifest.json)" = "$TAG"
+                  test "$(jq -r --arg v "$TAG" '.[$v]' versions.json)" = "$(jq -r .minAppVersion manifest.json)"
             - name: Attest build provenance
               uses: actions/attest-build-provenance@v4
               with:
@@ -40,9 +104,10 @@ jobs:
                       dist/main.js
                       dist/manifest.json
                       dist/styles.css
-            - name: Create the release
+            - name: Create the GitHub release
               env:
                   GH_TOKEN: ${{ github.token }}
+                  TAG: ${{ needs.bump.outputs.tag }}
               run: |
-                  gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes \
+                  gh release create "$TAG" --title "$TAG" --verify-tag --generate-notes \
                       dist/main.js dist/manifest.json dist/styles.css
