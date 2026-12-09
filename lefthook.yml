@@ -24,3 +24,7 @@ pre-push:
   commands:
     pushed-tree:
       run: bash scripts/git-hooks/check-pushed-tree.sh
+    review-check:
+      run: >-
+        check="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/marketplaces/structured-context/dev-plugin/scripts/review-check.sh";
+        if [ -f "$check" ]; then bash "$check"; else echo "review-check: sctx-dev plugin not installed, skipping"; fi
