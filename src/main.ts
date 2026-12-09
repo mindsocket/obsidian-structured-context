@@ -15,10 +15,10 @@ function isMarkdown(path: string): boolean {
 }
 
 export default class StructuredContextPlugin extends Plugin {
-	settings: PluginSettings;
+	settings: PluginSettings = { ...DEFAULT_SETTINGS };
 	private validator = new Validator({ spaces: [] });
 	/** The config in use and where it came from; the settings tab reports it. */
-	resolvedConfig: ResolvedConfig;
+	resolvedConfig: ResolvedConfig = { config: { spaces: [] } };
 	private debounceTimer: number | null = null;
 	/** Counts validations started; a run that finishes after a newer one started discards its result. */
 	private validationRun = 0;
