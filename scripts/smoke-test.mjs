@@ -53,11 +53,12 @@ try {
 		`dist/main.js is ${bundleMb} MiB, exceeding the 5 MiB Obsidian Sync Standard limit`,
 	);
 
-	// Obsidian community plugin review rejects bundles that create <script> elements at runtime,
-	// and CLI-only renderers (miro, map-views) must stay out of the bundle.
+	// Obsidian community plugin review rejects runtime <script> creation, React's setImmediate path must be
+	// stripped, and CLI-only renderers (miro, map-views) must stay out of the bundle.
 	const bundle = readFileSync(join(pluginDir, "main.js"), "utf8");
 	for (const [label, pattern] of [
 		["createElement('script')", /\bcreateElement\s*\(\s*["']script["']\s*\)/],
+		["React scheduler setImmediate", /\btypeof\s+setImmediate\b/],
 		["MIRO_TOKEN", /\bMIRO_TOKEN\b/],
 		["embedded HTML page", /<!doctype/i],
 	]) {
@@ -118,3 +119,5 @@ try {
 } finally {
 	rmSync(vault, { recursive: true, force: true });
 }
+// React's scheduler opens a MessageChannel at load time once setImmediate is stripped; in Node that keeps the loop alive.
+process.exit(0);
