@@ -5,7 +5,7 @@ description: Cut a release of the structured-context Obsidian plugin. Use when t
 
 ## Task
 
-Cut a **$ARGUMENTS** release (major, minor, or patch). The plugin is released as a GitHub release carrying `main.js`, `manifest.json` and `styles.css`, which Obsidian installs; it is not published to npm. Releases run in GitHub Actions (`.github/workflows/release.yml`), which runs CI checks, bumps `package.json`, `manifest.json` and `versions.json`, pushes the commit and tag (no `v` prefix) to `main` atomically, attests the build, and creates the GitHub release.
+Cut a **$ARGUMENTS** release (major, minor, or patch) via `.github/workflows/release.yml`. The plugin is released as a GitHub release carrying `main.js`, `manifest.json` and `styles.css`, not on npm.
 
 1. Check whether local `main` has unpushed commits or uncommitted changes that should land first (`git status -sb`). If `minAppVersion` in `manifest.json` should change for this release, commit and push that first: the release workflow copies it into `versions.json`.
 
