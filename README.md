@@ -6,7 +6,7 @@ This plugin brings inline validation to your structured markdown content — kno
 
 When you open or edit a file, the plugin checks it against your schema and highlights problems directly in the editor: missing required fields, invalid values, broken relationships, and rule violations — without leaving your notes.
 
-**Note:** This plugin is desktop-only (requires Electron/Node APIs).
+**Note:** This plugin is desktop-only (requires Electron/Node APIs) and needs Obsidian 1.13.0 or later.
 
 ## Installation
 

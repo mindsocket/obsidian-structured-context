@@ -35,7 +35,6 @@ export default class StructuredContextPlugin extends Plugin {
 
 	async onload() {
 		await this.loadSettings();
-		this.addSettingTab(new StructuredContextSettingTab(this.app, this));
 
 		// structured-context reads its bundled schemas from disk, so write them next to the plugin
 		const pluginDir = join(
@@ -53,6 +52,8 @@ export default class StructuredContextPlugin extends Plugin {
 		}
 
 		this.refreshConfig();
+		// Registering indexes the tab's settings for search, which reads the resolved config
+		this.addSettingTab(new StructuredContextSettingTab(this.app, this));
 
 		this.registerEditorExtension([validationField]);
 

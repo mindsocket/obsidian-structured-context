@@ -6,6 +6,7 @@ import {
 	Notice,
 	PluginSettingTab,
 	Setting,
+	type SettingDefinitionItem,
 	type TextComponent,
 	TFolder,
 } from "obsidian";
@@ -20,6 +21,10 @@ export interface PluginSettings {
 export const DEFAULT_SETTINGS: PluginSettings = {
 	debounceMs: 1500,
 };
+
+function validateDebounce(value: number): string | undefined {
+	return Number.isInteger(value) ? undefined : "Enter a whole number of milliseconds";
+}
 
 class VaultFolderSuggest extends AbstractInputSuggest<TFolder> {
 	getSuggestions(query: string): TFolder[] {
@@ -171,68 +176,55 @@ export class StructuredContextSettingTab extends PluginSettingTab {
 		this.plugin = plugin;
 	}
 
-	display(): void {
+	getSettingDefinitions(): SettingDefinitionItem[] {
 		// The config file can change outside Obsidian; show it as it is now
 		this.plugin.refreshConfig();
-		const { containerEl } = this;
-		containerEl.empty();
-		containerEl.createEl("p", {
-			text: "Validates your structured Markdown content against its schema and shows inline hints as you write.",
-			cls: "setting-item-description",
-		});
-
-		this.renderStatus(containerEl);
-		this.renderSpaces(containerEl);
-
-		new Setting(containerEl)
-			.setName("Validation debounce (ms)")
-			.setDesc("Wait after an edit before re-validating")
-			.addText((text) =>
-				text.setValue(String(this.plugin.settings.debounceMs)).onChange(async (value) => {
-					const n = Number(value);
-					if (Number.isInteger(n) && n >= 0) {
-						this.plugin.settings.debounceMs = n;
-						// Read live by the modify handler, so the config needs no rebuild
-						await this.plugin.saveData(this.plugin.settings);
-					}
-				}),
-			);
-	}
-
-	private renderSpaces(containerEl: HTMLElement): void {
-		new Setting(containerEl).setName("Spaces").setHeading();
-
+		const { config, error, file } = this.plugin.resolvedConfig;
 		const base = this.plugin.vaultBasePath();
-		for (const space of this.plugin.resolvedConfig.config.spaces) {
-			const outside = this.isOutsideVault(base, space.path);
-			const setting = new Setting(containerEl)
-				.setName(space.name)
-				.setDesc(outside ? `${space.path} · outside this vault` : space.path);
-			if (outside) setting.settingEl.addClass("sctx-outside-vault");
-		}
-
-		new Setting(containerEl).addButton((btn) =>
-			btn.setButtonText("Add space").onClick(() => void this.openSpaceModal(base)),
-		);
+		return [
+			{
+				name: "Config file",
+				desc: file ?? "No config found. Adding a space creates a .sctx/config.json in your vault.",
+			},
+			{
+				name: "Config problem",
+				searchable: false,
+				visible: error !== undefined,
+				render: (setting) => {
+					setting.setName("Config problem").setDesc(error ?? "");
+					setting.descEl.addClass("mod-warning");
+				},
+			},
+			{
+				type: "list",
+				heading: "Spaces",
+				emptyState: "No spaces configured",
+				addItem: { name: "Add space", action: () => void this.openSpaceModal(base) },
+				items: config.spaces.map((space) => {
+					const outside = this.isOutsideVault(base, space.path);
+					const desc = outside ? `${space.path} · outside this vault` : space.path;
+					return {
+						name: space.name,
+						desc,
+						render: (setting: Setting) => {
+							setting.setName(space.name).setDesc(desc);
+							if (outside) setting.settingEl.addClass("sctx-outside-vault");
+						},
+					};
+				}),
+			},
+			{
+				name: "Validation debounce (ms)",
+				desc: "Wait after an edit before re-validating",
+				// Read live by the modify handler, so saving needs no config rebuild
+				control: { type: "number", key: "debounceMs", min: 0, step: 1, validate: validateDebounce },
+			},
+		];
 	}
 
 	private isOutsideVault(base: string, path: string): boolean {
 		const rel = relative(base, path);
 		return rel.startsWith("..") || isAbsolute(rel);
-	}
-
-	private renderStatus(containerEl: HTMLElement): void {
-		const { error, file } = this.plugin.resolvedConfig;
-		const summary = file
-			? `Config: ${file}`
-			: "No config found. Adding a space creates a .sctx/config.json in your vault.";
-		containerEl.createEl("p", { text: summary, cls: "setting-item-description" });
-		if (error) {
-			containerEl.createEl("p", {
-				text: `Config problem: ${error}`,
-				cls: "setting-item-description mod-warning",
-			});
-		}
 	}
 
 	private async openSpaceModal(base: string): Promise<void> {
@@ -253,7 +245,7 @@ export class StructuredContextSettingTab extends PluginSettingTab {
 				new Notice(e instanceof Error ? e.message : String(e));
 				return;
 			}
-			void this.plugin.saveSettings().then(() => this.display());
+			void this.plugin.saveSettings().then(() => this.update());
 		}).open();
 	}
 }
