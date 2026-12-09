@@ -1,4 +1,4 @@
-# Structured Context for Obsidian
+# Structured Context
 
 Keep your content clean and your thinking clear.
 
