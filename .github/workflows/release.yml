@@ -46,9 +46,9 @@ jobs:
               with:
                   ref: ${{ github.sha }}
                   fetch-depth: 0
-            - uses: actions/setup-node@v4
+            - uses: actions/setup-node@v6
               with:
-                  node-version: 22.x
+                  node-version: 24
             - name: Verify package.json has no file dependencies
               run: |
                   if grep -q '"file:' package.json; then
@@ -84,9 +84,9 @@ jobs:
             - uses: actions/checkout@v6
               with:
                   ref: refs/tags/${{ needs.bump.outputs.tag }}
-            - uses: actions/setup-node@v4
+            - uses: actions/setup-node@v6
               with:
-                  node-version: 22.x
+                  node-version: 24
                   cache: "npm"
             - run: npm ci
             - run: npm run build
