@@ -29,3 +29,15 @@ jobs:
             - run: npm test
             # Installs the release files into a throwaway vault and loads the plugin outside Obsidian
             - run: npm run test:smoke
+
+    scanner-lint:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v6
+            - uses: obsidianmd/obsidian-workflows@8167caed39664214d82c86fdfa32e06d8d55f61d
+              with:
+                  type: plugin
+                  mode: pr
+                  build: "false"
+                  scanner-lint: true
+                  strict: true
