@@ -41,8 +41,8 @@
 		"knip": "^6.53.0",
 		"lefthook": "^2.1.4",
 		"obsidian": "1.14.4",
-		"structured-context": "^0.30.0",
-		"structured-context-map-views": "^0.9.0",
+		"structured-context": "^0.31.0",
+		"structured-context-map-views": "^0.10.0",
 		"tslib": "2.8.1",
 		"typescript": "^5.8.3",
 		"typescript-eslint": "8.72.0"
